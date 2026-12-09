@@ -89,7 +89,7 @@ function row(x,o){
   a.appendChild(mk("子を追加","",function(){$("bulk").value=x.name+"/";$("addbox").open=true;$("bulk").focus()}));
   a.appendChild(mk("削除","",function(){askDel([x].concat(o.ch||[]),tr,x.name)}));
  }}else if(canMove){
-  var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||1;
+  var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||"";n.placeholder="数量";
   n.oninput=function(){qty[x.id]=n.value};a.appendChild(n);
   [["入庫予定",null,"incoming"],["仮発注","avail","prov"],["本発注","prov","conf"],["仮取消","prov","avail"],["入庫","incoming","avail"]].forEach(function(m){
    a.appendChild(mk(m[0],"",function(){move(x,m[1],m[2],parseInt(n.value,10)||0,m[0])}))});
@@ -124,20 +124,22 @@ function render(){
  $("empty").hidden=shown>0;
 }
 function move(x,from,to,n,label){
- if(n<=0)return;
+ if(n<=0){say("数量を入力してください",1);return}
  if(from&&(x[from]||0)<n){say("「"+x.name+"」は移動元の数量が足りません(入庫は先に「入庫予定」が必要です)",1);return}
+ qty[x.id]="";
  done(sb.rpc("move_stock",{p_id:x.id,p_from:from,p_to:to,p_qty:n}),x.name+" "+label+" "+n.toLocaleString("ja-JP"));
 }
 function transfer(x,sibs,tr){
  var a=tr.querySelectorAll("td")[6];a.textContent="";
  var sel=document.createElement("select");
  sibs.forEach(function(k){var o=document.createElement("option");o.value=k.id;o.textContent=k.name;sel.appendChild(o)});
- var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||1;n.style.width="64px";
+ var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||"";n.placeholder="数量";n.style.width="64px";
  a.appendChild(document.createTextNode("受注可能を "));a.appendChild(sel);a.appendChild(n);
  a.appendChild(mk("移動","p",function(){
   var k=parseInt(n.value,10)||0,t=sibs.filter(function(z){return z.id===sel.value})[0];
-  if(!t||k<=0)return;
+  if(!t)return;if(k<=0){say("数量を入力してください",1);return}
   if((x.avail||0)<k){say("「"+x.name+"」の受注可能が足りません",1);return}
+  qty[x.id]="";
   done(sb.rpc("transfer_stock",{p_from:x.id,p_to:t.id,p_qty:k}),x.name+" → "+t.name+" "+k.toLocaleString("ja-JP")+" 移動");}));
  a.appendChild(mk("やめる","",render));
 }
