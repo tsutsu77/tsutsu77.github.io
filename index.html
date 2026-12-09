@@ -86,8 +86,6 @@ function row(x,o){
  S.forEach(function(s,i){tr.appendChild(td((v[s]||0).toLocaleString("ja-JP"),i==0?"av":i==1?"pr":""))});
  var a=document.createElement("td");a.className="act";
  if(o.group){
-  var rt=x.ratio==null?1:x.ratio;
-  if(canWrite){a.appendChild(mk("換算 ×"+rt,"",function(){ratioEdit(x,tr)}))}else{var sp=document.createElement("span");sp.textContent="換算 ×"+rt;sp.style.cssText="color:var(--muted);font-size:12px";a.appendChild(sp)}
   if(canWrite){
   a.appendChild(mk("削除","",function(){askDel([x].concat(o.ch||[]),tr,x.name)}));
  }}else if(canMove){
@@ -124,13 +122,6 @@ function render(){
   if(exp)vis.forEach(function(c){tb.appendChild(row(c,{child:true,all:r.ch,sibs:c.name==="完成品"?[]:r.ch.filter(function(k){return k.id!==c.id&&k.name!=="全バラ"})}));shown++});
  });
  $("empty").hidden=shown>0;
-}
-function ratioEdit(x,tr){
- var a=tr.querySelectorAll("td")[6];a.textContent="";
- var n=document.createElement("input");n.type="number";n.step="any";n.min="0.0001";n.value=x.ratio==null?1:x.ratio;n.style.width="72px";
- a.appendChild(document.createTextNode("全バラ1個 → 他の状態 "));a.appendChild(n);a.appendChild(document.createTextNode(" 個 "));
- a.appendChild(mk("保存","p",function(){var v=parseFloat(n.value);if(!(v>0)){say("0より大きい数を入力してください",1);return}done(sb.from("items").update({ratio:v}).eq("id",x.id),x.name+" の換算値を ×"+v+" に変更")}));
- a.appendChild(mk("やめる","",render));
 }
 function full(x){var g=items.filter(function(i){return i.id===x.parent})[0];return g?g.name+" / "+x.name:x.name}
 function move(x,from,to,n,label){
