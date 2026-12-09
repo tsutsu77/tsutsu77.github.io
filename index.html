@@ -53,8 +53,9 @@ textarea{width:100%;height:100px;box-sizing:border-box;margin:8px 0}
 <details id="addbox" hidden><summary>アイテムを追加(1行に1件。「名前,初期在庫」、入れ子は「A/A1,100」)</summary>
 <textarea id="bulk" placeholder="A/A1,100&#10;A/A2,300&#10;A/A3,500&#10;ナットM6,80"></textarea>
 <button id="bulkgo" class="p">追加する</button></details>
-<div class="wrap"><table><thead><tr><th>アイテム</th><th>利用可能</th><th>仮発注</th><th>本発注</th><th>入庫待ち</th><th>保留</th><th style="text-align:left">操作</th></tr></thead><tbody id="tb"></tbody></table><div id="empty" class="empty" hidden>アイテムがありません</div></div>
+<div class="wrap"><table><thead><tr><th>アイテム</th><th>受注可能</th><th>仮発注</th><th>本発注</th><th>入庫待ち</th><th>保留</th><th style="text-align:left">操作</th></tr></thead><tbody id="tb"></tbody></table><div id="empty" class="empty" hidden>アイテムがありません</div></div>
 <ul id="log"></ul>
+<button id="more" hidden style="margin-top:8px;font-size:12px">もっと見る</button>
 </div></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -90,9 +91,8 @@ function row(x,o){
  }}else if(canMove){
   var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||1;
   n.oninput=function(){qty[x.id]=n.value};a.appendChild(n);
-  [["入庫予定",null,"incoming"],["仮発注","avail","prov"],["本発注","prov","conf"],["直接本発注","avail","conf"],["仮取消","prov","avail"],["入庫","incoming","avail"]].forEach(function(m){
+  [["入庫予定",null,"incoming"],["仮発注","avail","prov"],["本発注","prov","conf"],["仮取消","prov","avail"],["入庫","incoming","avail"]].forEach(function(m){
    a.appendChild(mk(m[0],"",function(){move(x,m[1],m[2],parseInt(n.value,10)||0,m[0])}))});
-  if(o.all&&canWrite){a.appendChild(mk("↑","",function(){reorder(o.all,x,-1)}));a.appendChild(mk("↓","",function(){reorder(o.all,x,1)}))}
   if(o.sibs&&o.sibs.length)a.appendChild(mk("他へ移動","",function(){transfer(x,o.sibs,tr)}));
   if(canWrite){a.appendChild(mk("数量調整","",function(){adjust(x,tr)}));
   a.appendChild(mk("削除","",function(){askDel([x],tr)}))}
@@ -102,7 +102,9 @@ function row(x,o){
 function render(){
  var f=$("q").value.trim().toLowerCase(),tb=$("tb");tb.textContent="";bandN=0;
  var cmp=function(a,b){return a.name.localeCompare(b.name,"ja")};
- var ccmp=function(a,b){var p=a.order==null?1e9:a.order,q=b.order==null?1e9:b.order;return p-q||cmp(a,b)};
+ var FIX=["全バラ","一丁バラ","Gバラ","完成品"];
+ var rk=function(x){var i=FIX.indexOf(x.name);return i<0?99:i};
+ var ccmp=function(a,b){return rk(a)-rk(b)||cmp(a,b)};
  var gs=items.filter(function(x){return x.group}),gids={};
  gs.forEach(function(g){gids[g.id]=1});
  var by={},tops=[];
@@ -131,11 +133,11 @@ function transfer(x,sibs,tr){
  var sel=document.createElement("select");
  sibs.forEach(function(k){var o=document.createElement("option");o.value=k.id;o.textContent=k.name;sel.appendChild(o)});
  var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||1;n.style.width="64px";
- a.appendChild(document.createTextNode("利用可能を "));a.appendChild(sel);a.appendChild(n);
+ a.appendChild(document.createTextNode("受注可能を "));a.appendChild(sel);a.appendChild(n);
  a.appendChild(mk("移動","p",function(){
   var k=parseInt(n.value,10)||0,t=sibs.filter(function(z){return z.id===sel.value})[0];
   if(!t||k<=0)return;
-  if((x.avail||0)<k){say("「"+x.name+"」の利用可能が足りません",1);return}
+  if((x.avail||0)<k){say("「"+x.name+"」の受注可能が足りません",1);return}
   done(sb.rpc("transfer_stock",{p_from:x.id,p_to:t.id,p_qty:k}),x.name+" → "+t.name+" "+k.toLocaleString("ja-JP")+" 移動");}));
  a.appendChild(mk("やめる","",render));
 }
@@ -202,11 +204,13 @@ function load(){
   if(!document.querySelector("td.act input:focus,td.act select:focus"))render();
  });
 }
+var logLimit=20;
+$("more").onclick=function(){logLimit=Math.min(logLimit+20,100);loadLog()};
 function loadLog(){
- sb.from("logs").select("*").order("created_at",{ascending:false}).limit(12).then(function(r){
+ sb.from("logs").select("*").order("created_at",{ascending:false}).limit(logLimit).then(function(r){
   var ul=$("log");ul.textContent="";
   (r.data||[]).forEach(function(o){var li=document.createElement("li");
-   li.textContent=new Date(o.created_at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+"  "+(o.user_name?o.user_name+"  ":"")+o.text;ul.appendChild(li)})});
+   li.textContent=new Date(o.created_at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+"  "+(o.user_name?o.user_name+"  ":"")+o.text;ul.appendChild(li)});$("more").hidden=!((r.data||[]).length>=logLimit&&logLimit<100)});
 }
 async function start(){
  $("login").hidden=true;$("app").hidden=false;
