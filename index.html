@@ -31,6 +31,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--muted)}
 textarea{width:100%;height:100px;box-sizing:border-box;margin:8px 0}
 #log{margin:12px 0 0;padding:0;list-style:none;font-size:12px;color:var(--muted)}
 #st{font-size:16px;color:var(--muted)}#st.bad{color:var(--warn);font-weight:700}
+#atb td{text-align:left}#atb td:first-child{text-align:left}
 #login{max-width:320px;margin:15vh auto;display:grid;gap:8px}
 </style>
 </head>
@@ -44,15 +45,17 @@ textarea{width:100%;height:100px;box-sizing:border-box;margin:8px 0}
  <div id="lerr" class="sub"></div>
 </div>
 <div id="app" hidden>
-<div class="head"><h1>カレンダー在庫管理</h1><button id="out" style="font-size:12px">ログアウト</button></div>
+<div class="head"><h1>カレンダー在庫管理</h1><div><span id="me" style="color:var(--muted);font-size:12px"></span> <button id="adminb" hidden style="font-size:12px">ユーザー管理</button> <button id="out" style="font-size:12px">ログアウト</button></div></div>
 <div class="sub"><span id="st">読み込み中…</span></div>
+<div id="adm" hidden><h2 style="font-size:16px;margin:0 0 8px">ユーザー管理</h2><div class="wrap"><table style="min-width:520px"><thead><tr><th>メール</th><th style="text-align:left">表示名</th><th style="text-align:left">権限</th><th></th></tr></thead><tbody id="atb"></tbody></table></div><div class="sub" style="margin-top:8px">管理者=すべて+ユーザー管理 / 編集者=追加・削除・調整を含むすべての在庫操作 / 数量操作のみ=仮発注・本発注・入庫・移動だけ / 閲覧のみ。ユーザーの追加・削除は、Supabaseの管理画面(Authentication)で行います。</div></div>
+<div id="mainv">
 <div class="bar"><input id="q" type="search" placeholder="アイテム名で検索"><button id="addb" class="p" hidden>アイテム追加</button></div>
 <details id="addbox" hidden><summary>アイテムを追加(1行に1件。「名前,初期在庫」、入れ子は「A/A1,100」)</summary>
 <textarea id="bulk" placeholder="A/A1,100&#10;A/A2,300&#10;A/A3,500&#10;ナットM6,80"></textarea>
 <button id="bulkgo" class="p">追加する</button></details>
 <div class="wrap"><table><thead><tr><th>アイテム</th><th>利用可能</th><th>仮発注</th><th>本発注</th><th>入庫待ち</th><th>保留</th><th style="text-align:left">操作</th></tr></thead><tbody id="tb"></tbody></table><div id="empty" class="empty" hidden>アイテムがありません</div></div>
 <ul id="log"></ul>
-</div>
+</div></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
@@ -62,7 +65,7 @@ var SUPABASE_KEY="sb_publishable_ZszPn9v_mqzIqnOuBzK6cw_0YIAGotU";
 // ▲
 var sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 var S=["avail","prov","conf","incoming","hold"];
-var items=[],qty={},canWrite=false,open={},bandN=0;
+var items=[],qty={},canWrite=false,canMove=false,myId=null,open={},bandN=0;
 var $=function(i){return document.getElementById(i)};
 function td(t,c){var e=document.createElement("td");e.textContent=t;if(c)e.className=c;return e}
 function mk(t,cls,fn){var b=document.createElement("button");b.textContent=t;if(cls)b.className=cls;b.onclick=fn;return b}
@@ -81,18 +84,18 @@ function row(x,o){
  var v=o.tot||x;
  S.forEach(function(s,i){tr.appendChild(td((v[s]||0).toLocaleString("ja-JP"),i==0?"av":i==1?"pr":""))});
  var a=document.createElement("td");a.className="act";
- if(canWrite&&o.group){
+ if(o.group){if(canWrite){
   a.appendChild(mk("子を追加","",function(){$("bulk").value=x.name+"/";$("addbox").open=true;$("bulk").focus()}));
   a.appendChild(mk("削除","",function(){askDel([x].concat(o.ch||[]),tr,x.name)}));
- }else if(canWrite){
+ }}else if(canMove){
   var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||1;
   n.oninput=function(){qty[x.id]=n.value};a.appendChild(n);
   [["入庫予定",null,"incoming"],["仮発注","avail","prov"],["本発注","prov","conf"],["直接本発注","avail","conf"],["仮取消","prov","avail"],["入庫","incoming","avail"]].forEach(function(m){
    a.appendChild(mk(m[0],"",function(){move(x,m[1],m[2],parseInt(n.value,10)||0,m[0])}))});
-  if(o.all){a.appendChild(mk("↑","",function(){reorder(o.all,x,-1)}));a.appendChild(mk("↓","",function(){reorder(o.all,x,1)}))}
+  if(o.all&&canWrite){a.appendChild(mk("↑","",function(){reorder(o.all,x,-1)}));a.appendChild(mk("↓","",function(){reorder(o.all,x,1)}))}
   if(o.sibs&&o.sibs.length)a.appendChild(mk("他へ移動","",function(){transfer(x,o.sibs,tr)}));
-  a.appendChild(mk("数量調整","",function(){adjust(x,tr)}));
-  a.appendChild(mk("削除","",function(){askDel([x],tr)}));
+  if(canWrite){a.appendChild(mk("数量調整","",function(){adjust(x,tr)}));
+  a.appendChild(mk("削除","",function(){askDel([x],tr)}))}
  }
  tr.appendChild(a);return tr;
 }
@@ -172,6 +175,26 @@ function bulk(){
   done(sb.from("items").insert(rows),lines.length+"件を追加");$("bulk").value="";
  });
 }
+var roles={admin:"管理者",editor:"編集者",operator:"数量操作のみ",viewer:"閲覧のみ"};
+function loadAdmin(){
+ sb.from("profiles").select("id,email,display_name,role").order("email").then(function(r){
+  var tb=$("atb");tb.textContent="";
+  if(r.error){err(r.error);return}
+  r.data.forEach(function(p){
+   var tr=document.createElement("tr"),c=document.createElement("td"),nm=document.createElement("input"),c2=document.createElement("td"),sel=document.createElement("select"),c3=document.createElement("td");
+   tr.appendChild(td(p.email));
+   nm.value=p.display_name||"";nm.placeholder="表示名";c.appendChild(nm);tr.appendChild(c);
+   Object.keys(roles).forEach(function(k){var o=document.createElement("option");o.value=k;o.textContent=roles[k];if(k===p.role)o.selected=true;sel.appendChild(o)});
+   c2.appendChild(sel);tr.appendChild(c2);
+   c3.appendChild(mk("保存","p",function(){
+    if(p.id===myId&&sel.value!=="admin"){say("自分自身の管理者権限は外せません",1);return}
+    sb.from("profiles").update({display_name:nm.value.trim()||null,role:sel.value}).eq("id",p.id).then(function(r){
+     if(r.error){err(r.error);return}
+     say("保存しました");note((nm.value.trim()||p.email)+" の権限を「"+roles[sel.value]+"」に設定")})}));
+   tr.appendChild(c3);tb.appendChild(tr)});
+ });
+}
+$("adminb").onclick=function(){var on=$("adm").hidden;$("adm").hidden=!on;$("mainv").hidden=on;$("adminb").textContent=on?"在庫に戻る":"ユーザー管理";if(on)loadAdmin()};
 function load(){
  sb.from("items").select("*").then(function(r){
   if(r.error){err(r.error);return}
@@ -183,15 +206,19 @@ function loadLog(){
  sb.from("logs").select("*").order("created_at",{ascending:false}).limit(12).then(function(r){
   var ul=$("log");ul.textContent="";
   (r.data||[]).forEach(function(o){var li=document.createElement("li");
-   li.textContent=new Date(o.created_at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+"  "+o.text;ul.appendChild(li)})});
+   li.textContent=new Date(o.created_at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+"  "+(o.user_name?o.user_name+"  ":"")+o.text;ul.appendChild(li)})});
 }
 async function start(){
  $("login").hidden=true;$("app").hidden=false;
  var u=(await sb.auth.getUser()).data.user;
- var p=await sb.from("profiles").select("role").eq("id",u.id).maybeSingle();
- canWrite=!!(p.data&&p.data.role==="editor");
+ myId=u.id;
+ var p=await sb.from("profiles").select("role,display_name").eq("id",u.id).maybeSingle();
+ var role=p.data&&p.data.role;
+ canWrite=role==="admin"||role==="editor";canMove=canWrite||role==="operator";
  $("addb").hidden=!canWrite;$("addbox").hidden=!canWrite;
- say(canWrite?"リアルタイム同期中":"閲覧のみ");
+ $("adminb").hidden=role!=="admin";
+ $("me").textContent=((p.data&&p.data.display_name)||u.email)+"("+(roles[role]||"権限未設定")+")";
+ say(canMove?"リアルタイム同期中":"閲覧のみ");
  load();loadLog();
  sb.channel("inv").on("postgres_changes",{event:"*",schema:"public",table:"items"},load).on("postgres_changes",{event:"*",schema:"public",table:"logs"},loadLog).subscribe();
 }
