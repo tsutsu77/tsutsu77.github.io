@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>在庫管理</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f7f6f3;--surface:#fff;--text:#1f1e1c;--muted:#6b6a66;--line:#e2e0da;--accent:#2f6fed;--warn:#b45309;--ok:#15803d;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#1a1917;--surface:#242321;--text:#eeece7;--muted:#a09e98;--line:#3a3834;--accent:#6b9bff;--warn:#f5a54a;--ok:#4ade80;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:12px;margin-bottom:12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+input,textarea,button,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button:hover{border-color:var(--accent)}
+button.p{background:var(--accent);border-color:var(--accent);color:#fff}
+#q{flex:1;min-width:160px}
+.wrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;min-width:760px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--muted);font-weight:600}
+td.av{font-weight:700;color:var(--ok)}td.pr{color:var(--warn);font-weight:600}
+td.act{text-align:left}td.act input{width:52px;margin-right:4px}td.act button{padding:4px 8px;margin-right:2px;font-size:12px}
+.empty{padding:24px;text-align:center;color:var(--muted)}
+details{margin-top:12px}summary{cursor:pointer;color:var(--muted)}
+textarea{width:100%;height:100px;box-sizing:border-box;margin:8px 0}
+#log{margin:12px 0 0;padding:0;list-style:none;font-size:12px;color:var(--muted)}
+#st{font-size:12px;color:var(--muted)}#st.bad{color:var(--warn);font-weight:700}
+#login{max-width:320px;margin:15vh auto;display:grid;gap:8px}
+</style>
+</head>
+<body>
+<main>
+<div id="login" hidden>
+ <h1>在庫管理</h1>
+ <input id="em" type="email" placeholder="メールアドレス" autocomplete="username">
+ <input id="pw" type="password" placeholder="パスワード" autocomplete="current-password">
+ <button id="go" class="p">ログイン</button>
+ <div id="lerr" class="sub"></div>
+</div>
+<div id="app" hidden>
+<h1>在庫管理</h1>
+<div class="sub"><span id="st">読み込み中…</span>　仮発注で「利用可能」が減り、本発注で確定します。　<button id="out" style="padding:2px 8px;font-size:12px">ログアウト</button></div>
+<div class="bar"><input id="q" type="search" placeholder="アイテム名で検索"><button id="addb" class="p" hidden>アイテム追加</button></div>
+<details id="addbox" hidden><summary>アイテムを追加(1行に1件。「名前,初期在庫」、入れ子は「A/A1,100」)</summary>
+<textarea id="bulk" placeholder="A/A1,100&#10;A/A2,300&#10;A/A3,500&#10;ナットM6,80"></textarea>
+<button id="bulkgo" class="p">追加する</button></details>
+<div class="wrap"><table><thead><tr><th>アイテム</th><th>利用可能</th><th>仮発注</th><th>本発注</th><th>入荷待ち</th><th>保留</th><th style="text-align:left">操作</th></tr></thead><tbody id="tb"></tbody></table><div id="empty" class="empty" hidden>アイテムがありません</div></div>
+<ul id="log"></ul>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// ▼ Supabaseの Project Settings > API にある値を貼ってください
+var SUPABASE_URL="https://ttbjidpzmezqkseoowkp.supabase.co";
+var SUPABASE_KEY="sb_publishable_ZszPn9v_mqzIqnOuBzK6cw_0YIAGotU";
+// ▲
+var sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+var S=["avail","prov","conf","incoming","hold"];
+var items=[],qty={},canWrite=false,open={};
+var $=function(i){return document.getElementById(i)};
+function td(t,c){var e=document.createElement("td");e.textContent=t;if(c)e.className=c;return e}
+function mk(t,cls,fn){var b=document.createElement("button");b.textContent=t;if(cls)b.className=cls;b.onclick=fn;return b}
+function say(t,b){$("st").textContent=t;$("st").className=b?"bad":""}
+function err(e){var m=e&&e.message||"";say(e&&e.code==="23514"?"数量が足りません":"保存できませんでした: "+(m||"権限がありません"),1)}
+function match(f,n){return !f||n.toLowerCase().indexOf(f)>=0}
+function note(t){sb.from("logs").insert({text:t}).then(function(){})}
+function done(p,msg){return p.then(function(r){if(r.error){err(r.error);return}if(msg)note(msg);say("リアルタイム同期中");load()})}
+function row(x,o){
+ var tr=document.createElement("tr"),c=document.createElement("td");
+ if(o.group){var t=mk((o.exp?"▾ ":"▸ ")+x.name,"",function(){open[x.id]=!o.exp;render()});t.style.cssText="border:none;background:none;font-weight:700;padding:0";c.appendChild(t)}
+ else{c.textContent=x.name;if(o.child)c.style.paddingLeft="28px"}
+ tr.appendChild(c);
+ var v=o.tot||x;
+ S.forEach(function(s,i){tr.appendChild(td((v[s]||0).toLocaleString("ja-JP"),i==0?"av":i==1?"pr":""))});
+ var a=document.createElement("td");a.className="act";
+ if(canWrite&&o.group){
+  a.appendChild(mk("子を追加","",function(){$("bulk").value=x.name+"/";$("addbox").open=true;$("bulk").focus()}));
+  a.appendChild(mk("削除","",function(){askDel([x].concat(o.ch||[]),tr,x.name)}));
+ }else if(canWrite){
+  var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||1;
+  n.oninput=function(){qty[x.id]=n.value};a.appendChild(n);
+  [["入荷予定",null,"incoming"],["仮発注","avail","prov"],["本発注","prov","conf"],["直接本発注","avail","conf"],["仮取消","prov","avail"],["入荷","incoming","avail"]].forEach(function(m){
+   a.appendChild(mk(m[0],"",function(){move(x,m[1],m[2],parseInt(n.value,10)||0,m[0])}))});
+  if(o.all){a.appendChild(mk("↑","",function(){reorder(o.all,x,-1)}));a.appendChild(mk("↓","",function(){reorder(o.all,x,1)}))}
+  if(o.sibs&&o.sibs.length)a.appendChild(mk("他へ移動","",function(){transfer(x,o.sibs,tr)}));
+  a.appendChild(mk("数量調整","",function(){adjust(x,tr)}));
+  a.appendChild(mk("削除","",function(){askDel([x],tr)}));
+ }
+ tr.appendChild(a);return tr;
+}
+function render(){
+ var f=$("q").value.trim().toLowerCase(),tb=$("tb");tb.textContent="";
+ var cmp=function(a,b){return a.name.localeCompare(b.name,"ja")};
+ var ccmp=function(a,b){var p=a.order==null?1e9:a.order,q=b.order==null?1e9:b.order;return p-q||cmp(a,b)};
+ var gs=items.filter(function(x){return x.group}),gids={};
+ gs.forEach(function(g){gids[g.id]=1});
+ var by={},tops=[];
+ items.forEach(function(x){if(x.group)return;if(x.parent&&gids[x.parent])(by[x.parent]=by[x.parent]||[]).push(x);else tops.push(x)});
+ var rows=gs.map(function(g){return {g:g,ch:(by[g.id]||[]).sort(ccmp)}}).concat(tops.map(function(x){return {x:x}}));
+ rows.sort(function(a,b){return cmp(a.g||a.x,b.g||b.x)});
+ var shown=0;
+ rows.forEach(function(r){
+  if(r.x){if(match(f,r.x.name)){tb.appendChild(row(r.x,{}));shown++}return}
+  var gm=match(f,r.g.name),vis=gm?r.ch:r.ch.filter(function(c){return match(f,c.name)});
+  if(!gm&&!vis.length)return;
+  var tot={};S.forEach(function(s){tot[s]=r.ch.reduce(function(m,c){return m+(c[s]||0)},0)});
+  var exp=!!open[r.g.id]||(!!f&&!gm);
+  tb.appendChild(row(r.g,{group:true,tot:tot,exp:exp,ch:r.ch}));shown++;
+  if(exp)vis.forEach(function(c){tb.appendChild(row(c,{child:true,all:r.ch,sibs:r.ch.filter(function(k){return k.id!==c.id})}));shown++});
+ });
+ $("empty").hidden=shown>0;
+}
+function move(x,from,to,n,label){
+ if(n<=0)return;
+ if(from&&(x[from]||0)<n){say("「"+x.name+"」は移動元の数量が足りません(入荷は先に「入荷予定」が必要です)",1);return}
+ done(sb.rpc("move_stock",{p_id:x.id,p_from:from,p_to:to,p_qty:n}),x.name+" "+label+" "+n.toLocaleString("ja-JP"));
+}
+function transfer(x,sibs,tr){
+ var a=tr.querySelectorAll("td")[6];a.textContent="";
+ var sel=document.createElement("select");
+ sibs.forEach(function(k){var o=document.createElement("option");o.value=k.id;o.textContent=k.name;sel.appendChild(o)});
+ var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||1;n.style.width="64px";
+ a.appendChild(document.createTextNode("利用可能を "));a.appendChild(sel);a.appendChild(n);
+ a.appendChild(mk("移動","p",function(){
+  var k=parseInt(n.value,10)||0,t=sibs.filter(function(z){return z.id===sel.value})[0];
+  if(!t||k<=0)return;
+  if((x.avail||0)<k){say("「"+x.name+"」の利用可能が足りません",1);return}
+  done(sb.rpc("transfer_stock",{p_from:x.id,p_to:t.id,p_qty:k}),x.name+" → "+t.name+" "+k.toLocaleString("ja-JP")+" 移動");}));
+ a.appendChild(mk("やめる","",render));
+}
+function adjust(x,tr){
+ var cells=tr.querySelectorAll("td"),inputs=[];
+ S.forEach(function(s,i){var c=cells[i+1];c.textContent="";var inp=document.createElement("input");inp.type="number";inp.min=0;inp.value=x[s]||0;inp.style.width="64px";c.appendChild(inp);inputs.push(inp)});
+ var a=cells[6];a.textContent="";
+ a.appendChild(mk("保存","p",function(){
+  var d={};S.forEach(function(s,i){d[s]=Math.max(0,parseInt(inputs[i].value,10)||0)});
+  done(sb.from("items").update(d).eq("id",x.id),x.name+" 数量を直接調整")}));
+ a.appendChild(mk("やめる","",render));
+}
+function reorder(all,x,d){
+ var i=all.findIndex(function(k){return k.id===x.id}),j=i+d;
+ if(i<0||j<0||j>=all.length)return;
+ var l=all.slice();l.splice(i,1);l.splice(j,0,x);
+ Promise.all(l.map(function(k,n){return k.order!==n?sb.from("items").update({sort_order:n}).eq("id",k.id):null})).then(load);
+}
+function askDel(list,tr,gn){
+ var a=tr.querySelectorAll("td")[6];a.textContent="";
+ a.appendChild(document.createTextNode(gn?"「"+gn+"」と子"+(list.length-1)+"件を削除しますか? ":"削除しますか? "));
+ a.appendChild(mk("削除する","p",function(){done(sb.from("items").delete().eq("id",list[0].id),(gn||list[0].name)+" を削除")}));
+ a.appendChild(mk("やめる","",render));
+}
+function bulk(){
+ var lines=$("bulk").value.split("\n").map(function(s){return s.trim()}).filter(Boolean),gid={},newG=[],rows=[];
+ items.forEach(function(x){if(x.group)gid[x.name]=x.id});
+ var parsed=lines.map(function(l){var p=l.split(/[,、\t]/),k=p[0].trim().split("/");return {k:k,n:parseInt(p[1],10)||0}});
+ parsed.forEach(function(p){if(p.k.length>1&&!gid[p.k[0].trim()]&&newG.indexOf(p.k[0].trim())<0)newG.push(p.k[0].trim())});
+ (newG.length?sb.from("items").insert(newG.map(function(n){return {name:n,is_group:true}})).select():Promise.resolve({data:[]})).then(function(r){
+  if(r.error){err(r.error);return}
+  (r.data||[]).forEach(function(g){gid[g.name]=g.id});
+  parsed.forEach(function(p){
+   if(p.k.length>1){var cn=p.k.slice(1).join("/").trim();if(cn)rows.push({name:cn,parent:gid[p.k[0].trim()],avail:p.n})}
+   else rows.push({name:p.k[0].trim(),avail:p.n})});
+  if(!rows.length){load();return}
+  done(sb.from("items").insert(rows),lines.length+"件を追加");$("bulk").value="";
+ });
+}
+function load(){
+ sb.from("items").select("*").then(function(r){
+  if(r.error){err(r.error);return}
+  items=r.data.map(function(d){return {id:d.id,name:d.name,parent:d.parent,group:d.is_group,order:d.sort_order,avail:d.avail,prov:d.prov,conf:d.conf,incoming:d.incoming,hold:d.hold}});
+  if(!document.querySelector("td.act input:focus,td.act select:focus"))render();
+ });
+}
+function loadLog(){
+ sb.from("logs").select("*").order("created_at",{ascending:false}).limit(12).then(function(r){
+  var ul=$("log");ul.textContent="";
+  (r.data||[]).forEach(function(o){var li=document.createElement("li");
+   li.textContent=new Date(o.created_at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+"  "+o.text;ul.appendChild(li)})});
+}
+async function start(){
+ $("login").hidden=true;$("app").hidden=false;
+ var u=(await sb.auth.getUser()).data.user;
+ var p=await sb.from("profiles").select("role").eq("id",u.id).maybeSingle();
+ canWrite=!!(p.data&&p.data.role==="editor");
+ $("addb").hidden=!canWrite;$("addbox").hidden=!canWrite;
+ say(canWrite?"リアルタイム同期中":"閲覧のみ");
+ load();loadLog();
+ sb.channel("inv").on("postgres_changes",{event:"*",schema:"public",table:"items"},load).on("postgres_changes",{event:"*",schema:"public",table:"logs"},loadLog).subscribe();
+}
+$("q").oninput=render;
+$("bulkgo").onclick=bulk;
+$("addb").onclick=function(){var d=$("addbox");d.open=!d.open};
+$("out").onclick=function(){sb.auth.signOut().then(function(){location.reload()})};
+$("go").onclick=async function(){
+ var r=await sb.auth.signInWithPassword({email:$("em").value.trim(),password:$("pw").value});
+ if(r.error){$("lerr").textContent="ログインできませんでした: "+r.error.message;return}
+ start();
+};
+$("pw").onkeydown=function(e){if(e.key==="Enter")$("go").click()};
+sb.auth.getSession().then(function(r){if(r.data.session)start();else $("login").hidden=false});
+</script>
+</body>
+</html>
