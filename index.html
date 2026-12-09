@@ -47,7 +47,7 @@ textarea{width:100%;height:100px;box-sizing:border-box;margin:8px 0}
 <div id="app" hidden>
 <div class="head"><h1>カレンダー在庫管理</h1><div><span id="me" style="color:var(--muted);font-size:12px"></span> <button id="adminb" hidden style="font-size:12px">ユーザー管理</button> <button id="out" style="font-size:12px">ログアウト</button></div></div>
 <div class="sub"><span id="st">読み込み中…</span></div>
-<div id="adm" hidden><h2 style="font-size:16px;margin:0 0 8px">ユーザー管理</h2><div class="wrap"><table style="min-width:520px"><thead><tr><th>メール</th><th style="text-align:left">表示名</th><th style="text-align:left">権限</th><th></th></tr></thead><tbody id="atb"></tbody></table></div><div class="sub" style="margin-top:8px">管理者=すべて+ユーザー管理 / 編集者=追加・削除・調整を含むすべての在庫操作 / 数量操作のみ=仮発注・本発注・入庫・移動だけ / 閲覧のみ。ユーザーの追加・削除は、Supabaseの管理画面(Authentication)で行います。</div></div>
+<div id="adm" hidden><h2 style="font-size:16px;margin:0 0 8px">ユーザー管理</h2><div class="wrap"><table style="min-width:520px"><thead><tr><th>メール</th><th style="text-align:left">表示名</th><th style="text-align:left">権限</th><th></th></tr></thead><tbody id="atb"></tbody></table></div><div class="sub" style="margin-top:8px">管理者=すべて+ユーザー管理 / 編集者=追加・削除・調整を含むすべての在庫操作 / 営業=仮発注・仮取消のみ / 閲覧のみ。ユーザーの追加・削除は、Supabaseの管理画面(Authentication)で行います。</div></div>
 <div id="mainv">
 <div class="bar"><input id="q" type="search" placeholder="アイテム名で検索"><button id="addb" class="p" hidden>アイテム追加</button></div>
 <details id="addbox" hidden><summary>アイテムを追加(1行に1件。「名前,初期在庫」、入れ子は「A/A1,100」)</summary>
@@ -86,14 +86,13 @@ function row(x,o){
  S.forEach(function(s,i){tr.appendChild(td((v[s]||0).toLocaleString("ja-JP"),i==0?"av":i==1?"pr":""))});
  var a=document.createElement("td");a.className="act";
  if(o.group){if(canWrite){
-  a.appendChild(mk("子を追加","",function(){$("bulk").value=x.name+"/";$("addbox").open=true;$("bulk").focus()}));
   a.appendChild(mk("削除","",function(){askDel([x].concat(o.ch||[]),tr,x.name)}));
  }}else if(canMove){
   var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||"";n.placeholder="数量";
   n.oninput=function(){qty[x.id]=n.value};a.appendChild(n);
-  [["入庫予定",null,"incoming"],["仮発注","avail","prov"],["本発注","prov","conf"],["仮取消","prov","avail"],["入庫","incoming","avail"]].forEach(function(m){
+  [["入庫予定",null,"incoming"],["仮発注","avail","prov"],["本発注","prov","conf"],["仮取消","prov","avail"],["入庫","incoming","avail"]].filter(function(m){return canWrite||m[0]==="仮発注"||m[0]==="仮取消"}).forEach(function(m){
    a.appendChild(mk(m[0],"",function(){move(x,m[1],m[2],parseInt(n.value,10)||0,m[0])}))});
-  if(o.sibs&&o.sibs.length)a.appendChild(mk("他へ移動","",function(){transfer(x,o.sibs,tr)}));
+  if(canWrite&&o.sibs&&o.sibs.length)a.appendChild(mk("他へ移動","",function(){transfer(x,o.sibs,tr)}));
   if(canWrite){a.appendChild(mk("数量調整","",function(){adjust(x,tr)}));
   a.appendChild(mk("削除","",function(){askDel([x],tr)}))}
  }
@@ -123,11 +122,12 @@ function render(){
  });
  $("empty").hidden=shown>0;
 }
+function full(x){var g=items.filter(function(i){return i.id===x.parent})[0];return g?g.name+" / "+x.name:x.name}
 function move(x,from,to,n,label){
  if(n<=0){say("数量を入力してください",1);return}
  if(from&&(x[from]||0)<n){say("「"+x.name+"」は移動元の数量が足りません(入庫は先に「入庫予定」が必要です)",1);return}
  qty[x.id]="";
- done(sb.rpc("move_stock",{p_id:x.id,p_from:from,p_to:to,p_qty:n}),x.name+" "+label+" "+n.toLocaleString("ja-JP"));
+ done(sb.rpc("move_stock",{p_id:x.id,p_from:from,p_to:to,p_qty:n}),full(x)+" "+label+" "+n.toLocaleString("ja-JP"));
 }
 function transfer(x,sibs,tr){
  var a=tr.querySelectorAll("td")[6];a.textContent="";
@@ -140,7 +140,7 @@ function transfer(x,sibs,tr){
   if(!t)return;if(k<=0){say("数量を入力してください",1);return}
   if((x.avail||0)<k){say("「"+x.name+"」の受注可能が足りません",1);return}
   qty[x.id]="";
-  done(sb.rpc("transfer_stock",{p_from:x.id,p_to:t.id,p_qty:k}),x.name+" → "+t.name+" "+k.toLocaleString("ja-JP")+" 移動");}));
+  done(sb.rpc("transfer_stock",{p_from:x.id,p_to:t.id,p_qty:k}),full(x)+" → "+t.name+" "+k.toLocaleString("ja-JP")+" 移動");}));
  a.appendChild(mk("やめる","",render));
 }
 function adjust(x,tr){
@@ -149,7 +149,7 @@ function adjust(x,tr){
  var a=cells[6];a.textContent="";
  a.appendChild(mk("保存","p",function(){
   var d={};S.forEach(function(s,i){d[s]=Math.max(0,parseInt(inputs[i].value,10)||0)});
-  done(sb.from("items").update(d).eq("id",x.id),x.name+" 数量を直接調整")}));
+  done(sb.from("items").update(d).eq("id",x.id),full(x)+" 数量を直接調整")}));
  a.appendChild(mk("やめる","",render));
 }
 function reorder(all,x,d){
@@ -161,7 +161,7 @@ function reorder(all,x,d){
 function askDel(list,tr,gn){
  var a=tr.querySelectorAll("td")[6];a.textContent="";
  a.appendChild(document.createTextNode(gn?"「"+gn+"」と子"+(list.length-1)+"件を削除しますか? ":"削除しますか? "));
- a.appendChild(mk("削除する","p",function(){done(sb.from("items").delete().eq("id",list[0].id),(gn||list[0].name)+" を削除")}));
+ a.appendChild(mk("削除する","p",function(){done(sb.from("items").delete().eq("id",list[0].id),(gn||full(list[0]))+" を削除")}));
  a.appendChild(mk("やめる","",render));
 }
 function bulk(){
@@ -179,7 +179,7 @@ function bulk(){
   done(sb.from("items").insert(rows),lines.length+"件を追加");$("bulk").value="";
  });
 }
-var roles={admin:"管理者",editor:"編集者",operator:"数量操作のみ",viewer:"閲覧のみ"};
+var roles={admin:"管理者",editor:"編集者",operator:"営業",viewer:"閲覧のみ"};
 function loadAdmin(){
  sb.from("profiles").select("id,email,display_name,role").order("email").then(function(r){
   var tb=$("atb");tb.textContent="";
