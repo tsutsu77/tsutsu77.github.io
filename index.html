@@ -85,7 +85,10 @@ function row(x,o){
  var v=o.tot||x;
  S.forEach(function(s,i){tr.appendChild(td((v[s]||0).toLocaleString("ja-JP"),i==0?"av":i==1?"pr":""))});
  var a=document.createElement("td");a.className="act";
- if(o.group){if(canWrite){
+ if(o.group){
+  var rt=x.ratio==null?1:x.ratio;
+  if(canWrite){a.appendChild(mk("換算 ×"+rt,"",function(){ratioEdit(x,tr)}))}else{var sp=document.createElement("span");sp.textContent="換算 ×"+rt;sp.style.cssText="color:var(--muted);font-size:12px";a.appendChild(sp)}
+  if(canWrite){
   a.appendChild(mk("削除","",function(){askDel([x].concat(o.ch||[]),tr,x.name)}));
  }}else if(canMove){
   var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||"";n.placeholder="数量";
@@ -118,9 +121,16 @@ function render(){
   var tot={};S.forEach(function(s){tot[s]=r.ch.reduce(function(m,c){return m+(c[s]||0)},0)});
   var exp=!!open[r.g.id]||(!!f&&!gm);
   tb.appendChild(row(r.g,{group:true,tot:tot,exp:exp,ch:r.ch}));shown++;
-  if(exp)vis.forEach(function(c){tb.appendChild(row(c,{child:true,all:r.ch,sibs:r.ch.filter(function(k){return k.id!==c.id})}));shown++});
+  if(exp)vis.forEach(function(c){tb.appendChild(row(c,{child:true,all:r.ch,sibs:c.name==="完成品"?[]:r.ch.filter(function(k){return k.id!==c.id&&k.name!=="全バラ"})}));shown++});
  });
  $("empty").hidden=shown>0;
+}
+function ratioEdit(x,tr){
+ var a=tr.querySelectorAll("td")[6];a.textContent="";
+ var n=document.createElement("input");n.type="number";n.step="any";n.min="0.0001";n.value=x.ratio==null?1:x.ratio;n.style.width="72px";
+ a.appendChild(document.createTextNode("全バラ1個 → 他の状態 "));a.appendChild(n);a.appendChild(document.createTextNode(" 個 "));
+ a.appendChild(mk("保存","p",function(){var v=parseFloat(n.value);if(!(v>0)){say("0より大きい数を入力してください",1);return}done(sb.from("items").update({ratio:v}).eq("id",x.id),x.name+" の換算値を ×"+v+" に変更")}));
+ a.appendChild(mk("やめる","",render));
 }
 function full(x){var g=items.filter(function(i){return i.id===x.parent})[0];return g?g.name+" / "+x.name:x.name}
 function move(x,from,to,n,label){
@@ -135,12 +145,17 @@ function transfer(x,sibs,tr){
  sibs.forEach(function(k){var o=document.createElement("option");o.value=k.id;o.textContent=k.name;sel.appendChild(o)});
  var n=document.createElement("input");n.type="number";n.min=1;n.value=qty[x.id]||"";n.placeholder="数量";n.style.width="64px";
  a.appendChild(document.createTextNode("受注可能を "));a.appendChild(sel);a.appendChild(n);
+ var g0=items.filter(function(i){return i.id===x.parent})[0],m0=x.name==="全バラ"&&g0&&g0.ratio!=null?g0.ratio:1,hint=document.createElement("span");
+ hint.style.cssText="margin:0 6px;color:var(--muted)";
+ if(m0!==1){n.oninput=function(){var k=parseFloat(n.value);hint.textContent=k>0?"→ 移動先 "+(k*m0)+" 個":""};a.appendChild(hint)}
  a.appendChild(mk("移動","p",function(){
   var k=parseInt(n.value,10)||0,t=sibs.filter(function(z){return z.id===sel.value})[0];
   if(!t)return;if(k<=0){say("数量を入力してください",1);return}
   if((x.avail||0)<k){say("「"+x.name+"」の受注可能が足りません",1);return}
+  var g=items.filter(function(i){return i.id===x.parent})[0],m=x.name==="全バラ"&&g&&g.ratio!=null?g.ratio:1,v=k*m;
+  if(Math.abs(v-Math.round(v))>1e-9){say("端数が出るため移動できません(換算 ×"+m+")",1);return}
   qty[x.id]="";
-  done(sb.rpc("transfer_stock",{p_from:x.id,p_to:t.id,p_qty:k}),full(x)+" → "+t.name+" "+k.toLocaleString("ja-JP")+" 移動");}));
+  done(sb.rpc("transfer_stock",{p_from:x.id,p_to:t.id,p_qty:k}),full(x)+" → "+t.name+" "+k.toLocaleString("ja-JP")+(m!==1?" → "+Math.round(v).toLocaleString("ja-JP"):"")+" 移動");}));
  a.appendChild(mk("やめる","",render));
 }
 function adjust(x,tr){
@@ -202,7 +217,7 @@ $("adminb").onclick=function(){var on=$("adm").hidden;$("adm").hidden=!on;$("mai
 function load(){
  sb.from("items").select("*").then(function(r){
   if(r.error){err(r.error);return}
-  items=r.data.map(function(d){return {id:d.id,name:d.name,parent:d.parent,group:d.is_group,order:d.sort_order,avail:d.avail,prov:d.prov,conf:d.conf,incoming:d.incoming,hold:d.hold}});
+  items=r.data.map(function(d){return {id:d.id,name:d.name,parent:d.parent,group:d.is_group,order:d.sort_order,avail:d.avail,prov:d.prov,conf:d.conf,incoming:d.incoming,hold:d.hold,ratio:d.ratio}});
   if(!document.querySelector("td.act input:focus,td.act select:focus"))render();
  });
 }
